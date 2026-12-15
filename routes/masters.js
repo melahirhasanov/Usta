@@ -2,6 +2,8 @@ const express = require("express")
 const mongoose = require("mongoose")
 const Master = require("../models/Master")
 const Order = require("../models/Order")
+const Post = require("../models/Post")
+const { latestWorkIds, attachWorks } = require("../services/works")
 const { requireAuth, requireRole } = require("../middleware/auth")
 const { CATEGORIES } = require("../config/constants")
 const { checkCoords, checkName, checkPhone, firstError } = require("../middleware/validate")
@@ -38,7 +40,8 @@ router.get("/", async (req, res) => {
             Master.find(query).select(PUBLIC_FIELDS).sort({ createdAt: -1 }).lean(),
             busyMasterIds(),
         ])
-        res.json(ustalar.map((u) => ({ ...u, isAvailable: u.isAvailable !== false, isBusy: busy.has(String(u._id)) })))
+        const works = await Post.find({ _id: { $in: ustalar.flatMap(latestWorkIds) } }).select("media mediaType title").lean()
+        res.json(attachWorks(ustalar, works).map((u) => ({ ...u, isAvailable: u.isAvailable !== false, isBusy: busy.has(String(u._id)) })))
     } catch (error) {
         console.error("Ustalar yüklənərkən xəta:", error)
         res.status(500).json({ message: "Ustalar yüklənmədi" })
