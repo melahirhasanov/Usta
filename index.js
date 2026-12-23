@@ -88,6 +88,14 @@ app.use("/api/complaints", require("./routes/complaints"));
 app.use("/api/routing", limits.routing, require("./routes/routing"));
 app.use("/api/admin", require("./routes/admin"));
 
+// Səsli zəng üçün TURN serverləri (mobil şəbəkədə birbaşa bağlantı alınmayanda səs onlardan keçir)
+const { requireAuth } = require("./middleware/auth");
+app.get("/api/calls/ice-servers", requireAuth, (req, res) => {
+  const { TURN_URLS, TURN_USERNAME, TURN_CREDENTIAL } = process.env;
+  const urls = (TURN_URLS || "").split(",").map((u) => u.trim()).filter(Boolean);
+  res.json({ iceServers: urls.length ? [{ urls, username: TURN_USERNAME, credential: TURN_CREDENTIAL }] : [] });
+});
+
 // Onlayn nişanı: hamıya yalnız ustaların ID-si; müştəri email-ləri heç vaxt ictimai qaytarılmır.
 // Daxil olmuş usta yalnız özü ilə yazışan müştəriləri görür (socket "presence" hadisəsi ilə).
 app.get("/api/online-users", (req, res) => {
