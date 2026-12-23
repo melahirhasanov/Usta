@@ -107,7 +107,7 @@ function setupSocket(server, app, allowedOrigins) {
     if (account.role !== "master") return false;
     return Boolean((await Message.exists({ roomId: `${to}_${account.chatId}` })) || (await Order.exists({ "customer.email": to, master: account.chatId })));
   }
-  const calls = new Map(); // callId -> { a, b, at }: yalnız bu iki tərəf siqnal göndərə bilər
+  const calls = new Map(); // callId -> { a, b, at, allowed }: yalnız bu iki tərəf siqnal göndərə bilər
   setInterval(() => { const old = Date.now() - 3 * 3600000; for (const [k, v] of calls) if (v.at < old) calls.delete(k); }, 600000).unref();
 
   // Hər bağlantı JWT ilə yoxlanılır; kimlik client-in dediyindən yox, tokendən götürülür
@@ -211,28 +211,32 @@ function setupSocket(server, app, allowedOrigins) {
       return targets.length > 0;
     };
 
-    const peer = (to, callId) => {
+    // Zəng edən ICE namizədlərini təklifin ardınca dərhal göndərir. İcazə yoxlaması (baza) bitənə qədər
+    // atılmasınlar deyə siqnal onun nəticəsini gözləyir
+    const peer = async (to, callId) => {
       const c = typeof callId === "string" ? calls.get(callId) : null;
-      return c && allowSignal() && ((c.a === chatId && c.b === to) || (c.b === chatId && c.a === to));
+      if (!c || !allowSignal() || !((c.a === chatId && c.b === to) || (c.b === chatId && c.a === to))) return false;
+      return c.allowed;
     };
     on("call:offer", async ({ to, sdp, callId }) => {
       if (typeof to !== "string" || to === chatId || typeof callId !== "string" || callId.length > 80 || calls.has(callId)) return;
-      if (!allowCall() || !(await mayCall(account, to))) return socket.emit("call:unavailable", { callId });
-      calls.set(callId, { a: chatId, b: to, at: Date.now() });
-      if (!relay("call:incoming", to, { sdp, callId })) {
+      if (!allowCall()) return socket.emit("call:unavailable", { callId });
+      const allowed = mayCall(account, to).catch(() => false);
+      calls.set(callId, { a: chatId, b: to, at: Date.now(), allowed });
+      if (!(await allowed) || !relay("call:incoming", to, { sdp, callId })) {
         calls.delete(callId);
         socket.emit("call:unavailable", { callId });
       }
     });
-    on("call:answer", ({ to, sdp, callId }) => {
-      if (!peer(to, callId)) return;
+    on("call:answer", async ({ to, sdp, callId }) => {
+      if (!(await peer(to, callId))) return;
       // Cavab verildi: zəngi qəbul edənin digər tablarında zəng səsini dayandır
       relay("call:answered", to, { sdp, callId });
       socketsOf(chatId).filter((id) => id !== socket.id).forEach((id) => io.to(id).emit("call:taken", { callId }));
     });
-    on("call:ice", ({ to, candidate, callId }) => peer(to, callId) && relay("call:ice", to, { candidate, callId }));
-    const endWith = (event) => ({ to, callId }) => {
-      if (!peer(to, callId)) return;
+    on("call:ice", async ({ to, candidate, callId }) => (await peer(to, callId)) && relay("call:ice", to, { candidate, callId }));
+    const endWith = (event) => async ({ to, callId }) => {
+      if (!(await peer(to, callId))) return;
       relay(event, to, { callId });
       calls.delete(callId);
     };
